@@ -16,6 +16,7 @@ import requests
 import streamlit as st
 
 from scraper import coletar, API_URL
+from fundo import FUNDO_B64
 
 
 # ============================================================
@@ -343,6 +344,21 @@ try:
     _tema = st.context.theme.type
 except Exception:
     _tema = "light"
+
+_veu = "rgba(24,25,26,.86), rgba(24,25,26,.92)" if _tema == "dark" else "rgba(240,242,245,.90), rgba(240,242,245,.94)"
+st.markdown(
+    f"""
+    <style>
+    .stApp {{
+        background:
+            linear-gradient({_veu}),
+            url("data:image/jpeg;base64,{FUNDO_B64}")
+            center / cover fixed no-repeat;
+    }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
 
 if _tema == "dark":
     st.markdown(
@@ -839,10 +855,35 @@ st.html(
 # CONTROLE DE ATUALIZAÇÃO
 # ============================================================
 
-col_consulta, col_horario = st.columns(
-    [1, 2],
+CHAVE_PIX = "71a2e72d-a224-485d-81bf-2f6684528eb3"
+
+
+@st.dialog("Apoie o Monitor Mpox")
+def popup_pix():
+    st.write(
+        "Este site é gratuito e mantido de forma independente. "
+        "Se ele te ajudou, considere apoiar via Pix com qualquer valor. "
+        "O apoio cobre o tempo de manutenção e monitoramento das unidades."
+    )
+    st.write("**Chave Pix (aleatória)** — toque no ícone para copiar:")
+    st.code(CHAVE_PIX, language=None)
+    st.caption(
+        "Confira o nome do recebedor no app do seu banco antes de confirmar."
+    )
+
+
+col_consulta, col_apoio, col_horario = st.columns(
+    [1, 1, 2],
     vertical_alignment="center",
 )
+
+with col_apoio:
+    if st.button(
+        "Apoiar via Pix",
+        icon=":material/favorite:",
+        use_container_width=True,
+    ):
+        popup_pix()
 
 with col_consulta:
 
