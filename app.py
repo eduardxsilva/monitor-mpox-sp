@@ -9,7 +9,7 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 from zoneinfo import ZoneInfo
 
 import requests
@@ -219,6 +219,27 @@ st.markdown(
     .mp-unit-card.unavailable { border-top: 4px solid var(--mp-red); }
     .mp-unit-card.warning { border-top: 4px solid #E0A800; }
     .mp-unit-card.neutral { border-top: 4px solid #B0B3B8; }
+
+    .mp-card-link {
+        display: block;
+        text-decoration: none;
+        color: inherit;
+    }
+
+    .mp-card-link .mp-unit-card { cursor: pointer; }
+
+    .mp-card-link:focus-visible {
+        outline: 3px solid rgba(8,102,255,.55);
+        outline-offset: 3px;
+        border-radius: 16px;
+    }
+
+    .mp-map-hint {
+        margin-top: 14px;
+        color: var(--mp-green);
+        font-size: .86rem;
+        font-weight: 800;
+    }
 
     .mp-unit-name {
         font-size: 1.02rem;
@@ -1240,6 +1261,19 @@ def exibir_unidade(unidade: dict) -> None:
         )
     )
 
+    disponivel = classe_card == "available"
+    busca_mapa = quote_plus(
+        f"{unidade.get('unidade') or ''} "
+        f"{unidade.get('endereco') or ''} São Paulo SP"
+    )
+    url_mapa = (
+        "https://www.google.com/maps/search/?api=1&query=" + busca_mapa
+    )
+    dica_mapa = (
+        '<div class="mp-map-hint">📍 Toque para abrir no mapa</div>'
+        if disponivel else ""
+    )
+
     card = f"""
     <div class="mp-unit-card {classe_card}">
 
@@ -1286,8 +1320,17 @@ def exibir_unidade(unidade: dict) -> None:
             </div>
 
         </div>
+
+        {dica_mapa}
     </div>
     """
+
+    if disponivel:
+        card = (
+            f'<a class="mp-card-link" href="{url_mapa}" '
+            f'target="_blank" rel="noopener noreferrer" '
+            f'aria-label="Abrir {nome} no mapa">{card}</a>'
+        )
 
     st.html(card)
 
