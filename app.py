@@ -29,8 +29,8 @@ DATA_DIR = BASE_DIR / "data"
 ARQUIVO_PUBLICO = DATA_DIR / "monitor_mpox_public.json"
 
 st.set_page_config(
-    page_title="Monitor Mpox Município de São Paulo",
-    page_icon="🧬",
+    page_title="Monitor de Vacina Mpox - Município de São Paulo",
+    page_icon="💉",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
