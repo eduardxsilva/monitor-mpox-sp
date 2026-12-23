@@ -10,6 +10,7 @@ import csv
 import html
 import io
 import json
+import re
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -212,7 +213,7 @@ def url_mapa(unidade: dict) -> str:
 
 
 # ------------------------------------------------------------ dados
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=900, max_entries=4, show_spinner=False)
 def carregar() -> dict:
     return coletar()
 
@@ -244,7 +245,16 @@ def popup_alerta():
     st.write("Deixe seu e-mail para ser avisado quando uma unidade voltar a ter dose.")
     email = st.text_input("Seu e-mail", placeholder="voce@email.com")
     if st.button("Quero ser avisado", type="primary"):
-        if "@" in email and "." in email.split("@")[-1]:
+        email_limpo = email.strip().lower()
+        valido = (
+            len(email_limpo) <= 254
+            and re.fullmatch(
+                r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+                r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+",
+                email_limpo,
+            )
+        )
+        if valido:
             DATA_DIR.mkdir(exist_ok=True)
             arquivo = DATA_DIR / "alertas.json"
             lista = []
@@ -253,8 +263,8 @@ def popup_alerta():
                     lista = json.loads(arquivo.read_text(encoding="utf-8"))
                 except Exception:
                     lista = []
-            if email.strip().lower() not in lista:
-                lista.append(email.strip().lower())
+            if email_limpo not in lista and len(lista) < 10000:
+                lista.append(email_limpo)
                 arquivo.write_text(
                     json.dumps(lista, ensure_ascii=False, indent=2),
                     encoding="utf-8",
@@ -356,8 +366,12 @@ def mapa(unidades: list[dict]):
     (st.iframe if hasattr(st, "iframe") else components.html)(
         f"""
         <link rel="stylesheet"
-          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+          crossorigin="">
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+          crossorigin=""></script>
         <div id="mapa" style="height:480px;border-radius:16px;
              border:1px solid #D9DEE5;"></div>
         <script>
@@ -368,8 +382,11 @@ def mapa(unidades: list[dict]):
           {dados_js}.forEach(p=>{{
             const m=L.circleMarker([p.lat,p.lon],{{radius:10,color:'#fff',
               weight:2,fillColor:p.cor,fillOpacity:.95}}).addTo(mapa);
-            m.bindPopup('<b>'+p.nome+'</b><br>'+p.status+'<br>'+
-              p.endereco+(p.bairro?'<br>'+p.bairro:''));
+            const esc=t=>String(t).replace(/[&<>"']/g,
+              c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',
+              "'":'&#39;'}}[c]));
+            m.bindPopup('<b>'+esc(p.nome)+'</b><br>'+esc(p.status)+'<br>'+
+              esc(p.endereco)+(p.bairro?'<br>'+esc(p.bairro):''));
             limites.push([p.lat,p.lon]);
           }});
           if(limites.length) mapa.fitBounds(limites,{{padding:[30,30]}});
@@ -435,12 +452,17 @@ def exportar_csv(unidades: list[dict]) -> bytes:
         "Unidade", "Situação", "Endereço", "Bairro/distrito",
         "Região", "Fila", "Última informação",
     ])
+    def seguro(valor):
+        texto = str(valor or "")
+        # Neutraliza injecao de formula em planilhas (OWASP).
+        return "'" + texto if texto[:1] in "=+-@\t\r" else texto
+
     for u in unidades:
         escritor.writerow([
-            u.get("unidade") or "", u.get("status_mpox") or "",
-            u.get("endereco") or "", u.get("distrito") or "",
-            u.get("zona") or "", u.get("indice_fila") or "",
-            u.get("ultima_informacao") or "",
+            seguro(u.get("unidade")), seguro(u.get("status_mpox")),
+            seguro(u.get("endereco")), seguro(u.get("distrito")),
+            seguro(u.get("zona")), seguro(u.get("indice_fila")),
+            seguro(u.get("ultima_informacao")),
         ])
     return saida.getvalue().encode("utf-8-sig")
 
