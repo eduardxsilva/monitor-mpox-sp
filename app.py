@@ -318,7 +318,27 @@ st.markdown(
         line-height: 1.75;
     }
 
-    @media (prefers-color-scheme: dark) {
+    @media (max-width: 700px) {
+        .block-container { padding: 1.3rem 1rem 2rem; }
+        .mp-info-grid { grid-template-columns: 1fr; }
+        .mp-unit-card { padding: 16px; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# Tema: segue o tema escolhido no Streamlit/navegador (claro/escuro).
+try:
+    _tema = st.context.theme.type
+except Exception:
+    _tema = "light"
+
+if _tema == "dark":
+    st.markdown(
+        """
+        <style>
         :root {
             --mp-primary: #2D88FF;
             --mp-primary-dark: #5AA2FF;
@@ -340,17 +360,10 @@ st.markdown(
             --mp-shadow-hover: 0 2px 4px rgba(0,0,0,.45), 0 10px 28px rgba(0,0,0,.4);
         }
         .mp-notice { border-color: #5C4A12; color: #F5D67A; }
-    }
-
-    @media (max-width: 700px) {
-        .block-container { padding: 1.3rem 1rem 2rem; }
-        .mp-info-grid { grid-template-columns: 1fr; }
-        .mp-unit-card { padding: 16px; }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 # ============================================================
