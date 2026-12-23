@@ -1,1444 +1,34 @@
+"""Monitor Mpox SP — plataforma de monitoramento da vacina Mpox.
 
+Arquitetura de coleta preservada: scraper.coletar() consulta a API
+De Olho na Fila da Prefeitura (via proxy Cloudflare com cache quando
+fora do Brasil) e devolve as 21 unidades de referência classificadas.
+"""
 from __future__ import annotations
 
+import csv
 import html
+import io
 import json
-import socket
-import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
-from typing import Any
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
-import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
-from scraper import coletar, API_URL
-from fundo import FUNDO_B64
-
-
-# ============================================================
-# CONFIGURAÇÕES
-# ============================================================
+from scraper import coletar
 
 FUSO = ZoneInfo("America/Sao_Paulo")
-
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-ARQUIVO_PUBLICO = DATA_DIR / "monitor_mpox_public.json"
-
-st.set_page_config(
-    page_title="Monitor Mpox Município de São Paulo",
-    page_icon="🧬",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
-
-
-# ============================================================
-# CSS
-# ============================================================
-
-st.markdown(
-    """
-    <style>
-    /* Inspirado no frontend da Meta: fundo cinza-azulado, cards brancos
-       arredondados, azul primario, texto quase preto, secundarios neutros,
-       botoes em pilula e sombras suaves. */
-    :root {
-        --mp-primary: #0866FF;
-        --mp-primary-text: #0866FF;
-        --mp-primary-dark: #0653CC;
-        --mp-primary-soft: #E7F0FE;
-        --mp-green: #0A7D42;
-        --mp-green-soft: #E6F4EA;
-        --mp-red: #C81E1E;
-        --mp-red-soft: #FDECEC;
-        --mp-amber: #8A5A00;
-        --mp-amber-soft: #FFF4D6;
-        --mp-gray: #65676B;
-        --mp-gray-soft: #F0F2F5;
-        --mp-border: #DDE1E6;
-        --mp-text: #050505;
-        --mp-muted: #65676B;
-        --mp-surface: #FFFFFF;
-        --mp-background: #F0F2F5;
-        --mp-shadow: 0 1px 2px rgba(0,0,0,.08), 0 4px 16px rgba(0,0,0,.06);
-        --mp-shadow-hover: 0 2px 4px rgba(0,0,0,.10), 0 10px 28px rgba(0,0,0,.10);
-    }
-
-    .stApp { background: var(--mp-background); }
-    header[data-testid="stHeader"] { background: transparent; }
-
-    html, body, [class*="css"] {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-                     Helvetica, Arial, sans-serif;
-        color: var(--mp-text);
-    }
-
-    .block-container {
-        max-width: 1280px;
-        padding-top: 2.2rem;
-        padding-bottom: 3rem;
-    }
-
-    h1, h2, h3 {
-        font-family: inherit !important;
-        color: var(--mp-text) !important;
-        letter-spacing: -0.02em !important;
-    }
-
-    h1 {
-        font-size: clamp(1.9rem, 3vw, 2.5rem) !important;
-        font-weight: 800 !important;
-        line-height: 1.15 !important;
-    }
-
-    h2 { font-weight: 700 !important; }
-    h3 { font-weight: 700 !important; }
-
-    p, label, input, button, select { font-family: inherit !important; }
-
-    .mp-subtitle {
-        color: var(--mp-muted);
-        font-size: 1.02rem;
-        line-height: 1.6;
-        max-width: 68ch;
-        margin-bottom: 1.4rem;
-    }
-
-    .mp-updated {
-        color: var(--mp-muted);
-        font-size: .88rem;
-        line-height: 1.8;
-        margin: .8rem 0 1.3rem;
-    }
-
-    .mp-updated strong { color: var(--mp-text); font-weight: 700; }
-
-    .mp-subtitle a {
-        color: var(--mp-primary-text);
-        font-weight: 700;
-        text-decoration: underline;
-        text-underline-offset: 3px;
-    }
-
-    .mp-subtitle a:hover { text-decoration-thickness: 2px; }
-
-    .mp-notice {
-        background: var(--mp-amber-soft);
-        border: 1px solid #F0DFA8;
-        border-radius: 16px;
-        padding: 16px 20px;
-        line-height: 1.65;
-        font-size: .92rem;
-        margin-bottom: 1.7rem;
-        color: #5C4300;
-    }
-
-    .mp-section-label {
-        color: var(--mp-primary-text);
-        font-size: .74rem;
-        font-weight: 800;
-        letter-spacing: .10em;
-        text-transform: uppercase;
-        margin: 1.5rem 0 .9rem;
-    }
-
-    div[data-testid="stMetric"] {
-        background: var(--mp-surface);
-        border: 1px solid var(--mp-border);
-        border-radius: 16px;
-        padding: 18px;
-        box-shadow: var(--mp-shadow);
-    }
-
-    div[data-testid="stMetricLabel"],
-    div[data-testid="stMetricLabel"] p {
-        color: var(--mp-muted) !important;
-        font-size: .84rem;
-        font-weight: 600;
-    }
-
-    div[data-testid="stMetricValue"],
-    div[data-testid="stMetricValue"] div {
-        color: var(--mp-text) !important;
-        font-weight: 800;
-        font-variant-numeric: tabular-nums;
-    }
-
-    div[data-testid="stButton"] > button {
-        background: var(--mp-primary);
-        color: #FFFFFF;
-        border: none;
-        border-radius: 999px;
-        min-height: 44px;
-        padding: 0 26px;
-        font-weight: 700;
-        font-size: .95rem;
-        box-shadow: var(--mp-shadow);
-        transition: background .15s ease, transform .15s ease, box-shadow .15s ease;
-    }
-
-    div[data-testid="stButton"] > button:hover {
-        background: var(--mp-primary-dark);
-        color: #FFFFFF;
-        transform: translateY(-1px);
-        box-shadow: var(--mp-shadow-hover);
-    }
-
-    div[data-testid="stButton"] > button:active { transform: translateY(0); }
-
-    div[data-testid="stButton"] > button:focus-visible {
-        outline: 3px solid rgba(8,102,255,.45);
-        outline-offset: 2px;
-    }
-
-    .mp-unit-card {
-        box-sizing: border-box;
-        width: 100%;
-        background: var(--mp-surface);
-        border: 1px solid var(--mp-border);
-        border-radius: 16px;
-        padding: 20px;
-        margin-bottom: 14px;
-        box-shadow: var(--mp-shadow);
-        color: var(--mp-text);
-        overflow-wrap: anywhere;
-        transition: box-shadow .18s ease, transform .18s ease;
-    }
-
-    .mp-unit-card:hover {
-        box-shadow: var(--mp-shadow-hover);
-        transform: translateY(-2px);
-    }
-
-    .mp-unit-card.available { border-top: 4px solid var(--mp-green); }
-    .mp-unit-card.unavailable { border-top: 4px solid var(--mp-red); }
-    .mp-unit-card.warning { border-top: 4px solid #E0A800; }
-    .mp-unit-card.neutral { border-top: 4px solid #B0B3B8; }
-
-    .mp-card-link {
-        display: block;
-        text-decoration: none;
-        color: inherit;
-    }
-
-    .mp-card-link .mp-unit-card { cursor: pointer; }
-
-    .mp-card-link:focus-visible {
-        outline: 3px solid rgba(8,102,255,.55);
-        outline-offset: 3px;
-        border-radius: 16px;
-    }
-
-    .mp-map-details { margin-top: 14px; }
-
-    .mp-map-details summary {
-        color: var(--mp-green);
-        font-size: .88rem;
-        font-weight: 800;
-        cursor: pointer;
-        padding: 10px 0;
-        min-height: 44px;
-        display: flex;
-        align-items: center;
-    }
-
-    .mp-map-details summary:focus-visible {
-        outline: 3px solid rgba(8,102,255,.55);
-        outline-offset: 2px;
-        border-radius: 8px;
-    }
-
-    .mp-map-frame {
-        width: 100%;
-        height: 300px;
-        border: 1px solid var(--mp-border);
-        border-radius: 12px;
-        margin-top: 8px;
-    }
-
-    .mp-map-open {
-        display: inline-block;
-        margin-top: 10px;
-        color: var(--mp-primary-text);
-        font-weight: 700;
-        text-decoration: underline;
-        text-underline-offset: 3px;
-    }
-
-    .mp-unit-name {
-        font-size: 1.02rem;
-        font-weight: 800;
-        line-height: 1.45;
-        margin-bottom: 10px;
-        color: var(--mp-text);
-    }
-
-    .mp-badge {
-        display: inline-block;
-        border-radius: 999px;
-        padding: 5px 12px;
-        font-size: .70rem;
-        font-weight: 800;
-        letter-spacing: .04em;
-        margin-bottom: 11px;
-    }
-
-    .mp-badge.available { background: var(--mp-green-soft); color: var(--mp-green); }
-    .mp-badge.unavailable { background: var(--mp-red-soft); color: var(--mp-red); }
-    .mp-badge.warning { background: var(--mp-amber-soft); color: var(--mp-amber); }
-    .mp-badge.neutral { background: var(--mp-gray-soft); color: var(--mp-gray); }
-
-    .mp-unit-location {
-        color: var(--mp-primary-text);
-        font-size: .84rem;
-        font-weight: 700;
-        margin-bottom: 15px;
-    }
-
-    .mp-info-label {
-        color: var(--mp-muted);
-        font-size: .66rem;
-        font-weight: 800;
-        letter-spacing: .09em;
-        text-transform: uppercase;
-        margin-bottom: 5px;
-    }
-
-    .mp-info-value {
-        font-size: .86rem;
-        line-height: 1.6;
-        color: var(--mp-text);
-        overflow-wrap: anywhere;
-    }
-
-    .mp-info-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
-        margin-top: 15px;
-    }
-
-    .mp-info-cell {
-        min-width: 0;
-        background: var(--mp-gray-soft);
-        border-radius: 12px;
-        padding: 12px;
-    }
-
-    div[data-testid="stSelectbox"] label {
-        color: var(--mp-text);
-        font-weight: 700;
-        font-size: .86rem;
-    }
-
-    div[data-testid="stSelectbox"] > div > div {
-        background: var(--mp-surface);
-        border-radius: 12px;
-        border-color: var(--mp-border);
-    }
-
-    div[data-testid="stExpander"] {
-        background: var(--mp-surface);
-        border: 1px solid var(--mp-border);
-        border-radius: 16px;
-        box-shadow: var(--mp-shadow);
-    }
-
-    .mp-footer {
-        margin-top: 3.5rem;
-        border-top: 1px solid var(--mp-border);
-        padding: 30px 0 10px;
-        text-align: center;
-    }
-
-    .mp-footer-accent {
-        width: 58px;
-        height: 4px;
-        border-radius: 999px;
-        background: linear-gradient(90deg, #0866FF, #00A2FF, #7B61FF);
-        margin: 0 auto 18px;
-    }
-
-    .mp-footer-message {
-        font-size: 1.2rem;
-        font-weight: 800;
-        letter-spacing: -.02em;
-        color: var(--mp-text);
-        margin-bottom: 14px;
-    }
-
-    .mp-footer-disclaimer {
-        max-width: 850px;
-        margin: 0 auto;
-        color: var(--mp-muted);
-        font-size: .78rem;
-        line-height: 1.75;
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        * { transition: none !important; animation: none !important; }
-        .mp-unit-card:hover, div[data-testid="stButton"] > button:hover {
-            transform: none;
-        }
-    }
-
-    @media (max-width: 700px) {
-        .block-container { padding: 1.3rem 1rem 2rem; }
-        .mp-info-grid { grid-template-columns: 1fr; }
-        .mp-unit-card { padding: 16px; }
-    }
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-
-# Tema: segue o tema escolhido no Streamlit/navegador (claro/escuro).
-try:
-    _tema = st.context.theme.type
-except Exception:
-    _tema = "light"
-
-_veu = "rgba(24,25,26,.86), rgba(24,25,26,.92)" if _tema == "dark" else "rgba(240,242,245,.90), rgba(240,242,245,.94)"
-st.markdown(
-    f"""
-    <style>
-    .stApp {{
-        background:
-            linear-gradient({_veu}),
-            url("data:image/jpeg;base64,{FUNDO_B64}")
-            center / cover fixed no-repeat;
-    }}
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-if _tema == "dark":
-    st.markdown(
-        """
-        <style>
-        :root {
-            --mp-primary: #0866FF;
-            --mp-primary-text: #5AA2FF;
-            --mp-primary-dark: #2D88FF;
-            --mp-primary-soft: #1C2B45;
-            --mp-green: #4CC38A;
-            --mp-green-soft: #14301F;
-            --mp-red: #FF7A72;
-            --mp-red-soft: #3A1D1D;
-            --mp-amber: #F5C451;
-            --mp-amber-soft: #33290E;
-            --mp-gray: #B0B3B8;
-            --mp-gray-soft: #3A3B3C;
-            --mp-border: #3E4042;
-            --mp-text: #E4E6EB;
-            --mp-muted: #B0B3B8;
-            --mp-surface: #242526;
-            --mp-background: #18191A;
-            --mp-shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 16px rgba(0,0,0,.3);
-            --mp-shadow-hover: 0 2px 4px rgba(0,0,0,.45), 0 10px 28px rgba(0,0,0,.4);
-        }
-        .mp-notice { border-color: #5C4A12; color: #F5D67A; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
-# ============================================================
-# FUNÇÕES AUXILIARES
-# ============================================================
-
-def agora() -> datetime:
-    return datetime.now(FUSO)
-
-
-def normalizar_texto(valor: Any) -> str:
-    texto = unicodedata.normalize("NFKD", str(valor or ""))
-    texto = "".join(
-        c for c in texto
-        if not unicodedata.combining(c)
-    )
-    return " ".join(texto.upper().split())
-
-
-def escapar(
-    valor: Any,
-    padrao: str = "Não informado"
-) -> str:
-    texto = (
-        padrao
-        if valor is None or str(valor).strip() == ""
-        else str(valor)
-    )
-    return html.escape(texto, quote=True)
-
-
-def formatar_ultima_informacao(valor: Any) -> str:
-    if valor is None or str(valor).strip() == "":
-        return "Não informada"
-
-    texto = str(valor).strip()
-
-    formatos = (
-        "%d/%m/%Y %H:%M",
-        "%d/%m/%Y às %H:%M",
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-    )
-
-    for formato in formatos:
-        try:
-            data = datetime.strptime(texto, formato)
-            return data.strftime("%d/%m/%Y às %H:%M")
-        except ValueError:
-            continue
-
-    return texto
-
-
-# ============================================================
-# CARREGAMENTO DO JSON GERADO PELO SCRAPER
-# ============================================================
-
-def carregar_dados_publicos() -> dict | None:
-
-    if not ARQUIVO_PUBLICO.exists():
-        return None
-
-    try:
-        with ARQUIVO_PUBLICO.open(
-            "r",
-            encoding="utf-8"
-        ) as arquivo:
-            dados_json = json.load(arquivo)
-
-        if not isinstance(dados_json, dict):
-            return None
-
-        unidades_json = dados_json.get("unidades")
-
-        if not isinstance(unidades_json, list):
-            return None
-
-        unidades = []
-
-        for unidade in unidades_json:
-
-            if not isinstance(unidade, dict):
-                continue
-
-            unidades.append({
-                "id": unidade.get("id_api"),
-                "cnes": unidade.get("cnes"),
-                "unidade": unidade.get("unidade"),
-                "endereco": unidade.get("endereco"),
-                "distrito": unidade.get("distrito"),
-                "zona": unidade.get("zona"),
-                "indice_fila": unidade.get("indice_fila"),
-                "ultima_informacao": unidade.get(
-                    "ultima_informacao"
-                ),
-                "status_mpox": unidade.get(
-                    "status_mpox",
-                    "SEM INFORMAÇÃO"
-                ),
-            })
-
-        data_consulta = dados_json.get("fim_consulta")
-
-        try:
-            consultado_em = (
-                datetime.fromisoformat(data_consulta)
-                if data_consulta
-                else None
-            )
-        except (TypeError, ValueError):
-            consultado_em = None
-
-        return {
-            "total_registros_api": dados_json.get(
-                "total_unidades_api",
-                dados_json.get("total_localizadas_api", 0)
-            ),
-            "unidades": unidades,
-            "consultado_em": consultado_em,
-        }
-
-    except (
-        OSError,
-        json.JSONDecodeError,
-        TypeError,
-        ValueError,
-    ):
-        return None
-
-
-# ============================================================
-# DIAGNÓSTICO DE CONECTIVIDADE
-# ============================================================
-
-def diagnosticar_conectividade() -> dict:
-
-    resultado = {
-        "url": API_URL,
-        "dominio": None,
-        "dns_ok": False,
-        "enderecos_ip": [],
-        "dns_erro": None,
-        "tcp_ok": False,
-        "tcp_erro": None,
-        "http_ok": False,
-        "http_status": None,
-        "http_tempo": None,
-        "http_erro": None,
-    }
-
-    partes = urlparse(API_URL)
-    host = partes.hostname
-    porta = partes.port or 443
-
-    resultado["dominio"] = host
-
-    # --------------------------------------------------------
-    # 1. DNS
-    # --------------------------------------------------------
-
-    inicio = time.perf_counter()
-
-    try:
-        enderecos = socket.getaddrinfo(
-            host,
-            porta,
-            type=socket.SOCK_STREAM
-        )
-
-        ips = sorted({
-            item[4][0]
-            for item in enderecos
-        })
-
-        resultado["dns_ok"] = True
-        resultado["enderecos_ip"] = ips
-
-    except Exception as erro:
-        resultado["dns_erro"] = (
-            f"{type(erro).__name__}: {erro}"
-        )
-
-    resultado["dns_tempo"] = round(
-        time.perf_counter() - inicio,
-        3
-    )
-
-    # --------------------------------------------------------
-    # 2. CONEXÃO TCP
-    # --------------------------------------------------------
-
-    if resultado["dns_ok"]:
-
-        inicio = time.perf_counter()
-
-        try:
-            conexao = socket.create_connection(
-                (host, porta),
-                timeout=5
-            )
-
-            conexao.close()
-
-            resultado["tcp_ok"] = True
-
-        except Exception as erro:
-            resultado["tcp_erro"] = (
-                f"{type(erro).__name__}: {erro}"
-            )
-
-        resultado["tcp_tempo"] = round(
-            time.perf_counter() - inicio,
-            3
-        )
-
-    # --------------------------------------------------------
-    # 3. REQUISIÇÃO HTTP
-    # --------------------------------------------------------
-
-    if resultado["dns_ok"]:
-
-        inicio = time.perf_counter()
-
-        try:
-            resposta = requests.get(
-                API_URL,
-                timeout=(5, 8),
-                headers={
-                    "User-Agent": "Monitor-Mpox-SP/1.0"
-                },
-                stream=True,
-            )
-
-            resultado["http_status"] = resposta.status_code
-            resultado["http_ok"] = (
-                200 <= resposta.status_code < 300
-            )
-
-            resposta.close()
-
-        except requests.exceptions.RequestException as erro:
-            resultado["http_erro"] = (
-                f"{type(erro).__name__}: {erro}"
-            )
-
-        except Exception as erro:
-            resultado["http_erro"] = (
-                f"{type(erro).__name__}: {erro}"
-            )
-
-        resultado["http_tempo"] = round(
-            time.perf_counter() - inicio,
-            3
-        )
-
-    return resultado
-
-
-def exibir_diagnostico(diagnostico: dict) -> None:
-
-    with st.expander(
-        "Diagnóstico técnico de conexão com a API",
-        expanded=True
-    ):
-
-        st.caption(
-            "Verificação executada pelo servidor onde o Streamlit está hospedado."
-        )
-
-        st.code(
-            diagnostico.get("url", ""),
-            language="text"
-        )
-
-        st.markdown("**1. Resolução DNS**")
-
-        if diagnostico.get("dns_ok"):
-
-            st.success(
-                "DNS funcionando — domínio resolvido."
-            )
-
-            st.write(
-                "Endereços IP:",
-                ", ".join(
-                    diagnostico.get("enderecos_ip", [])
-                )
-            )
-
-            st.caption(
-                f"Tempo: {diagnostico.get('dns_tempo')} segundos"
-            )
-
-        else:
-
-            st.error(
-                "Falha na resolução DNS."
-            )
-
-            st.code(
-                diagnostico.get("dns_erro") or "Erro não identificado"
-            )
-
-        st.divider()
-
-        st.markdown("**2. Conexão TCP / HTTPS**")
-
-        if diagnostico.get("tcp_ok"):
-
-            st.success(
-                "Conexão TCP estabelecida na porta HTTPS."
-            )
-
-        elif diagnostico.get("dns_ok"):
-
-            st.error(
-                "Não foi possível estabelecer conexão TCP."
-            )
-
-            st.code(
-                diagnostico.get("tcp_erro") or "Erro não identificado"
-            )
-
-        else:
-
-            st.warning(
-                "Teste TCP não executado porque o DNS falhou."
-            )
-
-        if diagnostico.get("tcp_tempo") is not None:
-            st.caption(
-                f"Tempo: {diagnostico['tcp_tempo']} segundos"
-            )
-
-        st.divider()
-
-        st.markdown("**3. Resposta HTTP da API**")
-
-        if diagnostico.get("http_ok"):
-
-            st.success(
-                f"API respondeu com HTTP {diagnostico['http_status']}."
-            )
-
-        elif diagnostico.get("http_status") is not None:
-
-            st.error(
-                f"API respondeu com HTTP {diagnostico['http_status']}."
-            )
-
-        elif diagnostico.get("http_erro"):
-
-            st.error(
-                "Não foi possível obter uma resposta HTTP."
-            )
-
-            st.code(
-                diagnostico["http_erro"]
-            )
-
-        else:
-
-            st.warning(
-                "Teste HTTP não executado."
-            )
-
-        if diagnostico.get("http_tempo") is not None:
-            st.caption(
-                f"Tempo: {diagnostico['http_tempo']} segundos"
-            )
-
-        st.divider()
-
-        st.markdown("**Interpretação**")
-
-        if not diagnostico.get("dns_ok"):
-
-            st.warning(
-                "O servidor não conseguiu resolver o domínio. "
-                "O problema está na resolução DNS ou no acesso ao domínio."
-            )
-
-        elif not diagnostico.get("tcp_ok"):
-
-            st.warning(
-                "O domínio foi resolvido, mas a conexão TCP falhou. "
-                "Pode existir bloqueio de rede, restrição de saída ou "
-                "indisponibilidade do servidor de destino."
-            )
-
-        elif diagnostico.get("http_status") in (401, 403):
-
-            st.warning(
-                "A conexão foi estabelecida, mas o servidor recusou "
-                "a requisição. É necessário verificar autenticação ou "
-                "regras de acesso da API."
-            )
-
-        elif diagnostico.get("http_status") == 404:
-
-            st.warning(
-                "O servidor respondeu, mas não encontrou o recurso solicitado."
-            )
-
-        elif diagnostico.get("http_ok"):
-
-            st.info(
-                "A API respondeu ao diagnóstico. Se a coleta principal "
-                "falhou, verifique o processamento, a validação dos dados "
-                "ou uma possível falha intermitente."
-            )
-
-        else:
-
-            st.warning(
-                "A conexão foi parcialmente estabelecida, mas a resposta "
-                "HTTP não confirmou o funcionamento da API."
-            )
-
-
-# ============================================================
-# EXECUÇÃO DA COLETA
-# ============================================================
-
-def executar_coleta() -> dict:
-
-    resultado = coletar()
-
-    if not isinstance(resultado, dict):
-        raise ValueError(
-            "O scraper não retornou um resultado válido."
-        )
-
-    dados = carregar_dados_publicos()
-
-    if dados is None:
-        raise ValueError(
-            "A coleta terminou, mas o JSON público "
-            "não pôde ser carregado."
-        )
-
-    return dados
-
-
-# ============================================================
-# CABEÇALHO
-# ============================================================
-
-st.title("Monitor Mpox Município de São Paulo")
-
-st.html(
-    """
-    <div class="mp-subtitle">
-        Acompanhe as informações de disponibilidade da vacina Mpox
-        nas unidades de referência monitoradas na cidade de São Paulo.
-        Para conferir individualmente por local, consulte também o site
-        oficial da Prefeitura:
-        <a href="https://deolhonafila.prefeitura.sp.gov.br/"
-           target="_blank" rel="noopener noreferrer">
-            De Olho na Fila</a>.
-    </div>
-    """
-)
-
-
-# ============================================================
-# CONTROLE DE ATUALIZAÇÃO
-# ============================================================
-
 CHAVE_PIX = "71a2e72d-a224-485d-81bf-2f6684528eb3"
+URL_OFICIAL = "https://deolhonafila.prefeitura.sp.gov.br/"
+URL_SITE = "https://monitor-mpox-sp.streamlit.app/"
 
-
-@st.dialog("Apoie o Monitor Mpox")
-def popup_pix():
-    st.write(
-        "Este site é gratuito e mantido de forma independente. "
-        "Se ele te ajudou, considere apoiar via Pix com qualquer valor. "
-        "O apoio cobre o tempo de manutenção e monitoramento das unidades."
-    )
-    st.write("**Chave Pix (aleatória)** — toque no ícone para copiar:")
-    st.code(CHAVE_PIX, language=None)
-    st.caption(
-        "Confira o nome do recebedor no app do seu banco antes de confirmar."
-    )
-
-
-col_consulta, col_apoio, col_horario = st.columns(
-    [1, 1, 2],
-    vertical_alignment="center",
-)
-
-with col_apoio:
-    if st.button(
-        "Apoiar via Pix",
-        icon=":material/favorite:",
-        use_container_width=True,
-    ):
-        popup_pix()
-
-with col_consulta:
-
-    atualizar = st.button(
-        "Consultar em tempo real",
-        icon=":material/refresh:",
-        type="primary",
-        use_container_width=True,
-    )
-
-with col_horario:
-
-    consulta_anterior = st.session_state.get("consulta_em")
-
-    if isinstance(consulta_anterior, datetime):
-        st.caption(
-            "Última consulta: "
-            + consulta_anterior.strftime(
-                "%d/%m/%Y às %H:%M:%S"
-            )
-        )
-
-
-# ============================================================
-# COLETA AUTOMÁTICA
-# ============================================================
-
-primeira_consulta = (
-    not st.session_state.get(
-        "coleta_inicial_executada",
-        False
-    )
-)
-
-if primeira_consulta or atualizar:
-
-    st.session_state["coleta_inicial_executada"] = True
-    st.session_state["diagnostico_rede"] = None
-
-    try:
-
-        with st.spinner(
-            "Consultando a API da Prefeitura e atualizando os dados..."
-        ):
-
-            novos_dados = executar_coleta()
-
-        st.session_state["dados_api"] = novos_dados
-
-        st.session_state["consulta_em"] = (
-            novos_dados["consultado_em"]
-        )
-
-        st.session_state["erro_api"] = None
-        st.session_state["diagnostico_rede"] = None
-
-        if atualizar:
-            st.toast(
-                "Dados atualizados diretamente da API.",
-                icon="✅"
-            )
-
-    except Exception as erro:
-
-        st.session_state["erro_api"] = (
-            f"{type(erro).__name__}: {erro}"
-        )
-
-        # Diagnóstico executado somente quando a coleta falhar.
-        with st.spinner(
-            "A coleta falhou. Verificando a conectividade do servidor..."
-        ):
-
-            try:
-                st.session_state["diagnostico_rede"] = (
-                    diagnosticar_conectividade()
-                )
-
-            except Exception as erro_diagnostico:
-
-                st.session_state["diagnostico_rede"] = {
-                    "erro_geral": (
-                        f"{type(erro_diagnostico).__name__}: "
-                        f"{erro_diagnostico}"
-                    )
-                }
-
-        # Recupera dados existentes apenas no ambiente local
-        # da aplicação, se estiverem disponíveis.
-        dados_anteriores = carregar_dados_publicos()
-
-        if dados_anteriores is not None:
-
-            st.session_state["dados_api"] = dados_anteriores
-
-            st.session_state["consulta_em"] = (
-                dados_anteriores["consultado_em"]
-            )
-
-
-# ============================================================
-# RESULTADO DA COLETA E DIAGNÓSTICO
-# ============================================================
-
-if st.session_state.get("erro_api"):
-
-    st.error(
-        "Não foi possível concluir a consulta à API da Prefeitura."
-    )
-
-    st.code(
-        st.session_state["erro_api"],
-        language="text"
-    )
-
-    diagnostico = st.session_state.get("diagnostico_rede")
-
-    if diagnostico:
-
-        if diagnostico.get("erro_geral"):
-
-            st.error(
-                diagnostico["erro_geral"]
-            )
-
-        else:
-
-            exibir_diagnostico(diagnostico)
-
-
-# ============================================================
-# CARREGAMENTO DOS DADOS
-# ============================================================
-
-dados = st.session_state.get("dados_api")
-
-if dados is None:
-
-    st.error(
-        "Não há dados disponíveis para exibição. "
-        "A consulta à API não foi concluída."
-    )
-
-    st.stop()
-
-
-# ============================================================
-# TRATAMENTO DOS DADOS
-# ============================================================
-
-unidades = dados.get("unidades", [])
-
-contagem = {
-    "DISPONÍVEL": 0,
-    "INDISPONÍVEL": 0,
-    "NÃO OFERTADA": 0,
-    "SEM INFORMAÇÃO": 0,
-    "NÃO LOCALIZADA NA API": 0,
-}
-
-for unidade in unidades:
-
-    status = unidade.get(
-        "status_mpox",
-        "SEM INFORMAÇÃO"
-    )
-
-    if status in contagem:
-        contagem[status] += 1
-    else:
-        contagem["SEM INFORMAÇÃO"] += 1
-
-
-# ============================================================
-# INFORMAÇÕES DA CONSULTA
-# ============================================================
-
-consultado_em = dados.get("consultado_em")
-
-if isinstance(consultado_em, datetime):
-
-    horario_consulta = consultado_em.strftime(
-        "%d/%m/%Y às %H:%M:%S"
-    )
-
-else:
-    horario_consulta = "Não disponível"
-
-
-total_registros = int(
-    dados.get("total_registros_api", 0) or 0
-)
-
-st.html(
-    f"""
-    <div class="mp-updated">
-        <strong>Fonte:</strong>
-        API pública De Olho na Fila da Prefeitura de São Paulo<br>
-
-        <strong>Consulta realizada:</strong>
-        {escapar(horario_consulta)}<br>
-
-        <strong>Registros recebidos da API:</strong>
-        {total_registros}
-    </div>
-    """
-)
-
-
-# ============================================================
-# AVISO INFORMATIVO
-# ============================================================
-
-st.html(
-    """
-    <div class="mp-notice">
-        <strong>Importante:</strong>
-        A classificação de disponibilidade é uma interpretação provisória
-        dos códigos retornados pela API. A informação não garante estoque
-        nem atendimento. Confirme diretamente com a unidade antes de
-        se deslocar.
-    </div>
-    """
-)
-
-
-# ============================================================
-# RESUMO INFORMATIVO
-# ============================================================
-
-st.html(
-    '<span class="mp-section-label">'
-    'Resumo da disponibilidade'
-    '</span>'
-)
-
-m1, m2, m3, m4 = st.columns(4)
-
-m1.metric(
-    "Unidades com registro Mpox",
-    len(unidades)
-)
-
-m2.metric(
-    "Disponíveis",
-    contagem["DISPONÍVEL"]
-)
-
-m3.metric(
-    "Indisponíveis",
-    contagem["INDISPONÍVEL"]
-)
-
-m4.metric(
-    "Não ofertadas",
-    contagem["NÃO OFERTADA"]
-)
-
-
-# ============================================================
-# ESTILIZAÇÃO DOS STATUS
-# ============================================================
-
-def estilo_status(status: str) -> tuple[str, str]:
-
-    estilos = {
-        "DISPONÍVEL": (
-            "available",
-            "available"
-        ),
-
-        "INDISPONÍVEL": (
-            "unavailable",
-            "unavailable"
-        ),
-
-        "NÃO OFERTADA": (
-            "warning",
-            "warning"
-        ),
-
-        "SEM INFORMAÇÃO": (
-            "neutral",
-            "neutral"
-        ),
-
-        "NÃO LOCALIZADA NA API": (
-            "neutral",
-            "neutral"
-        ),
-    }
-
-    return estilos.get(
-        status,
-        ("neutral", "neutral")
-    )
-
-
-# ============================================================
-# APRESENTAÇÃO DOS CARDS
-# ============================================================
-
-def exibir_unidade(unidade: dict) -> None:
-
-    status = unidade.get(
-        "status_mpox",
-        "SEM INFORMAÇÃO"
-    )
-
-    classe_card, classe_badge = estilo_status(status)
-
-    nome = escapar(
-        unidade.get("unidade"),
-        "Unidade não identificada"
-    )
-
-    endereco = escapar(
-        unidade.get("endereco"),
-        "Endereço não informado"
-    )
-
-    distrito = escapar(
-        unidade.get("distrito"),
-        "Distrito não informado"
-    )
-
-    zona = escapar(
-        unidade.get("zona"),
-        "Região não informada"
-    )
-
-    fila = escapar(
-        unidade.get("indice_fila"),
-        "Não informado"
-    )
-
-    ultima = escapar(
-        formatar_ultima_informacao(
-            unidade.get("ultima_informacao")
-        )
-    )
-
-    disponivel = classe_card == "available"
-    busca_mapa = quote_plus(
-        f"{unidade.get('unidade') or ''} "
-        f"{unidade.get('endereco') or ''} São Paulo SP"
-    )
-    url_mapa = (
-        "https://www.google.com/maps/search/?api=1&query=" + busca_mapa
-    )
-    url_embed = (
-        "https://www.google.com/maps?q=" + busca_mapa + "&output=embed"
-    )
-    dica_mapa = (
-        f"""
-        <details class="mp-map-details">
-            <summary>📍 Ver mapa da unidade</summary>
-            <iframe class="mp-map-frame" src="{url_embed}"
-                loading="lazy" allowfullscreen
-                referrerpolicy="no-referrer-when-downgrade"
-                title="Mapa de {nome}"></iframe>
-            <a class="mp-map-open" href="{url_mapa}" target="_blank"
-               rel="noopener noreferrer">Abrir no Google Maps e traçar rota</a>
-        </details>
-        """
-        if disponivel else ""
-    )
-
-    card = f"""
-    <div class="mp-unit-card {classe_card}">
-
-        <div class="mp-unit-name">
-            {nome}
-        </div>
-
-        <span class="mp-badge {classe_badge}">
-            {escapar(status)}
-        </span>
-
-        <div class="mp-unit-location">
-            {zona} · {distrito}
-        </div>
-
-        <div class="mp-info-label">
-            Endereço
-        </div>
-
-        <div class="mp-info-value">
-            {endereco}
-        </div>
-
-        <div class="mp-info-grid">
-
-            <div class="mp-info-cell">
-                <div class="mp-info-label">
-                    Fila
-                </div>
-
-                <div class="mp-info-value">
-                    {fila}
-                </div>
-            </div>
-
-            <div class="mp-info-cell">
-                <div class="mp-info-label">
-                    Última informação da unidade
-                </div>
-
-                <div class="mp-info-value">
-                    {ultima}
-                </div>
-            </div>
-
-        </div>
-
-        {dica_mapa}
-    </div>
-    """
-
-    st.html(card)
-
-
-def exibir_lista_unidades(lista: list[dict]) -> None:
-
-    if not lista:
-        st.info(
-            "Nenhuma unidade encontrada com os critérios selecionados."
-        )
-        return
-
-    colunas = st.columns(2)
-
-    for indice, unidade in enumerate(lista):
-
-        with colunas[indice % 2]:
-            exibir_unidade(unidade)
-
-
-# ============================================================
-# LOCAIS DISPONÍVEIS
-# ============================================================
-
-st.html(
-    '<div class="mp-section-label">'
-    'Locais com disponibilidade informada'
-    '</div>'
-)
-
-disponiveis = [
-    unidade
-    for unidade in unidades
-    if unidade.get("status_mpox") == "DISPONÍVEL"
-]
-
-disponiveis.sort(
-    key=lambda u: normalizar_texto(
-        u.get("unidade", "")
-    )
-)
-
-if disponiveis:
-
-    st.markdown(
-        f"**{len(disponiveis)} unidades com disponibilidade.**"
-    )
-
-    exibir_lista_unidades(disponiveis)
-
-else:
-
-    st.info(
-        "A consulta atual não identificou unidades "
-        "com disponibilidade informada para Mpox."
-    )
-
-
-st.divider()
-
-
-# ============================================================
-# FILTROS
-# ============================================================
-
-st.html(
-    '<span class="mp-section-label">'
-    'Consultar todas as unidades identificadas'
-    '</span>'
-)
-
-opcoes_status = [
-    "TODOS",
+STATUS = [
     "DISPONÍVEL",
     "INDISPONÍVEL",
     "NÃO OFERTADA",
@@ -1446,112 +36,652 @@ opcoes_status = [
     "NÃO LOCALIZADA NA API",
 ]
 
-zonas = sorted(
-    {
-        str(
-            unidade.get("zona")
-            or "Região não informada"
-        )
-        for unidade in unidades
-    },
-    key=normalizar_texto
+CORES = {
+    "DISPONÍVEL": "#0A7D42",
+    "INDISPONÍVEL": "#C81E1E",
+    "NÃO OFERTADA": "#B7791F",
+    "SEM INFORMAÇÃO": "#65676B",
+    "NÃO LOCALIZADA NA API": "#65676B",
+}
+
+# Coordenadas reais, geocodificadas a partir dos endereços oficiais
+# das unidades (API De Olho na Fila / cadastro municipal).
+COORDENADAS = {
+    "CIDADE LIDER": (-23.55404, -46.47108),
+    "FIDELIS RIBEIRO": (-23.51186, -46.50542),
+    "SAO MATEUS": (-23.59062, -46.48969),
+    "NOSSA SENHORA DO O": (-23.49023, -46.69469),
+    "SANTANA": (-23.48672, -46.62922),
+    "CAMPOS ELISEOS": (-23.53188, -46.64192),
+    "LAPA": (-23.52540, -46.70684),
+    "BUTANTA": (-23.57274, -46.76113),
+    "EMILIO RIBAS": (-23.55579, -46.66740),
+    "HOSPITAL DAS CLINICAS": (-23.55662, -46.67021),
+    "MITSUTANI": (-23.63272, -46.77566),
+    "CIDADE DUTRA": (-23.71005, -46.70453),
+    "M BOI MIRIM": (-23.66929, -46.75649),
+    "SANTO AMARO": (-23.64946, -46.70296),
+    "IPIRANGA": (-23.59696, -46.59982),
+    "PENHA": (-23.52736, -46.55071),
+    "HERBERT DE SOUZA": (-23.61007, -46.50138),
+    "VILA PRUDENTE": (-23.58347, -46.58234),
+    "JABAQUARA": (-23.64797, -46.63829),
+    "CRT": (-23.59688, -46.63557),
+    "UNIFESP": (-23.59826, -46.64282),
+}
+
+st.set_page_config(
+    page_title="Monitor Mpox SP",
+    page_icon="💉",
+    layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-col_status, col_zona = st.columns(2)
-
-with col_status:
-
-    filtro_status = st.selectbox(
-        "Disponibilidade",
-        options=opcoes_status,
-        index=0
-    )
-
-with col_zona:
-
-    filtro_zona = st.selectbox(
-        "Região",
-        options=["TODAS"] + zonas
-    )
-
-
-# ============================================================
-# APLICAÇÃO DOS FILTROS
-# ============================================================
-
-filtradas = []
-
-for unidade in unidades:
-
-    status = unidade.get(
-        "status_mpox",
-        "SEM INFORMAÇÃO"
-    )
-
-    zona = str(
-        unidade.get("zona")
-        or "Região não informada"
-    )
-
-    corresponde_status = (
-        filtro_status == "TODOS"
-        or status == filtro_status
-    )
-
-    corresponde_zona = (
-        filtro_zona == "TODAS"
-        or zona == filtro_zona
-    )
-
-    if corresponde_status and corresponde_zona:
-        filtradas.append(unidade)
-
-
-filtradas.sort(
-    key=lambda u: normalizar_texto(
-        u.get("unidade", "")
-    )
-)
-
-
-# ============================================================
-# RESULTADOS FILTRADOS
-# ============================================================
-
-st.markdown("### Resultado da consulta")
-
+# ---------------------------------------------------------------- CSS
 st.markdown(
-    f"**{len(filtradas)} de {len(unidades)} unidades exibidas**"
+    """
+    <style>
+    :root{
+      --azul:#0B4F9C; --azul-escuro:#083A73; --azul-claro:#EAF2FA;
+      --verde:#0A7D42; --vermelho:#C81E1E; --ambar:#8A5A00;
+      --texto:#1A1A1A; --muted:#595959; --borda:#D9DEE5;
+      --fundo:#F7F9FB; --superficie:#FFFFFF;
+      --sombra:0 1px 2px rgba(16,42,80,.06),0 4px 16px rgba(16,42,80,.05);
+    }
+    .stApp{background:var(--fundo)}
+    html,body,[class*="css"]{
+      font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
+      Helvetica,Arial,sans-serif;color:var(--texto)}
+    .block-container{max-width:1200px;padding-top:1.6rem;padding-bottom:3rem}
+    h1,h2,h3{color:var(--texto)!important;letter-spacing:-.02em!important}
+    .cabecalho{background:var(--superficie);border:1px solid var(--borda);
+      border-top:4px solid var(--azul);border-radius:16px;
+      padding:24px 28px;box-shadow:var(--sombra);margin-bottom:20px}
+    .cabecalho h1{font-size:clamp(1.7rem,3vw,2.3rem);font-weight:800;
+      margin:0 0 6px}
+    .cabecalho .sub{color:var(--muted);font-size:1rem;line-height:1.55;
+      max-width:68ch}
+    .cabecalho .atualizacao{margin-top:14px;font-size:.9rem;color:var(--muted)}
+    .cabecalho .atualizacao strong{color:var(--texto)}
+    .ponto{display:inline-block;width:9px;height:9px;border-radius:50%;
+      background:var(--verde);margin-right:7px;vertical-align:1px}
+    .ponto.velho{background:#E0A800}
+    div[data-testid="stButton"]>button{border-radius:999px;min-height:44px;
+      font-weight:700;border:1px solid var(--borda);background:#fff;
+      color:var(--texto);transition:all .15s ease}
+    div[data-testid="stButton"]>button:hover{border-color:var(--azul);
+      color:var(--azul);transform:translateY(-1px)}
+    div[data-testid="stButton"]>button[kind="primary"]{
+      background:var(--azul);color:#fff;border:none}
+    div[data-testid="stButton"]>button[kind="primary"]:hover{
+      background:var(--azul-escuro);color:#fff}
+    .indicador{background:var(--superficie);border:1px solid var(--borda);
+      border-radius:16px;padding:18px;box-shadow:var(--sombra);
+      text-align:left}
+    .indicador .num{font-size:2rem;font-weight:800;line-height:1.1;
+      font-variant-numeric:tabular-nums}
+    .indicador .rotulo{color:var(--muted);font-size:.86rem;font-weight:600;
+      margin-top:4px;line-height:1.4}
+    .unidade{background:var(--superficie);border:1px solid var(--borda);
+      border-radius:16px;padding:20px;margin-bottom:14px;
+      box-shadow:var(--sombra)}
+    .unidade .nome{font-size:1.05rem;font-weight:800;line-height:1.4}
+    .badge{display:inline-block;border-radius:999px;padding:4px 12px;
+      font-size:.7rem;font-weight:800;letter-spacing:.04em;margin:8px 0}
+    .badge.ok{background:#E6F4EA;color:var(--verde)}
+    .badge.nao{background:#FDECEC;color:var(--vermelho)}
+    .badge.amb{background:#FFF4D6;color:var(--ambar)}
+    .badge.neu{background:#EFF1F4;color:#595959}
+    .meta{color:var(--muted);font-size:.9rem;line-height:1.65}
+    .meta strong{color:var(--texto)}
+    .secao{font-size:.76rem;font-weight:800;letter-spacing:.1em;
+      text-transform:uppercase;color:var(--azul);margin:26px 0 12px}
+    .rodape{margin-top:40px;border-top:1px solid var(--borda);
+      padding-top:22px;color:var(--muted);font-size:.86rem;line-height:1.7;
+      text-align:center}
+    a{color:var(--azul)}
+    @media (prefers-reduced-motion:reduce){
+      *{transition:none!important;animation:none!important}}
+    @media print{
+      header[data-testid="stHeader"],div[data-testid="stButton"],
+      div[data-testid="stTextInput"],div[data-testid="stSelectbox"],
+      iframe{display:none!important}
+      .stApp{background:#fff}
+      .unidade,.cabecalho,.indicador{box-shadow:none;break-inside:avoid}
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
 )
 
-exibir_lista_unidades(filtradas)
+try:
+    _tema = st.context.theme.type
+except Exception:
+    _tema = "light"
+
+if _tema == "dark":
+    st.markdown(
+        """
+        <style>
+        :root{--azul:#5AA2FF;--azul-escuro:#2D88FF;--azul-claro:#1C2B45;
+          --verde:#4CC38A;--vermelho:#FF7A72;--ambar:#F5C451;
+          --texto:#E4E6EB;--muted:#B0B3B8;--borda:#3E4042;
+          --fundo:#18191A;--superficie:#242526;
+          --sombra:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.3)}
+        div[data-testid="stButton"]>button{background:#242526}
+        .badge.ok{background:#14301F}.badge.nao{background:#3A1D1D}
+        .badge.amb{background:#33290E}.badge.neu{background:#3A3B3C;color:#B0B3B8}
+        @media print{.stApp{background:#fff}}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
-# ============================================================
-# RODAPÉ
-# ============================================================
+# ------------------------------------------------------------ utilidades
+def normalizar(valor) -> str:
+    texto = unicodedata.normalize("NFKD", str(valor or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return " ".join(texto.upper().split())
 
-st.html(
-    """
-    <div class="mp-footer">
 
-        <div class="mp-footer-accent"></div>
+def esc(valor, padrao="Não informado") -> str:
+    texto = padrao if valor is None or str(valor).strip() == "" else str(valor)
+    return html.escape(texto, quote=True)
 
-        <div class="mp-footer-message">
-            cuidem-se. previnam-se. venceremos!
+
+def classe_badge(status: str) -> str:
+    return {
+        "DISPONÍVEL": "ok",
+        "INDISPONÍVEL": "nao",
+        "NÃO OFERTADA": "amb",
+    }.get(status, "neu")
+
+
+def coordenada(unidade: dict):
+    nome = normalizar(unidade.get("unidade"))
+    return next((v for k, v in COORDENADAS.items() if k in nome), None)
+
+
+def url_mapa(unidade: dict) -> str:
+    busca = quote_plus(
+        f"{unidade.get('unidade') or ''} "
+        f"{unidade.get('endereco') or ''} São Paulo SP"
+    )
+    return "https://www.google.com/maps/search/?api=1&query=" + busca
+
+
+# ------------------------------------------------------------ dados
+@st.cache_data(ttl=900, show_spinner=False)
+def carregar() -> dict:
+    return coletar()
+
+
+def obter_dados(forcar: bool = False) -> dict | None:
+    if forcar:
+        carregar.clear()
+    try:
+        with st.spinner("Consultando a disponibilidade nas unidades..."):
+            return carregar()
+    except Exception:
+        return None
+
+
+# ------------------------------------------------------------ diálogos
+@st.dialog("Apoie o Monitor Mpox SP")
+def popup_pix():
+    st.write(
+        "Esta plataforma é gratuita e mantida de forma independente. "
+        "Se ela te ajudou, considere apoiar via Pix com qualquer valor."
+    )
+    st.write("**Chave Pix (aleatória)** — toque no ícone para copiar:")
+    st.code(CHAVE_PIX, language=None)
+    st.caption("Confira o nome do recebedor no app do seu banco antes de confirmar.")
+
+
+@st.dialog("Avise-me quando tiver vacina")
+def popup_alerta():
+    st.write("Deixe seu e-mail para ser avisado quando uma unidade voltar a ter dose.")
+    email = st.text_input("Seu e-mail", placeholder="voce@email.com")
+    if st.button("Quero ser avisado", type="primary"):
+        if "@" in email and "." in email.split("@")[-1]:
+            DATA_DIR.mkdir(exist_ok=True)
+            arquivo = DATA_DIR / "alertas.json"
+            lista = []
+            if arquivo.exists():
+                try:
+                    lista = json.loads(arquivo.read_text(encoding="utf-8"))
+                except Exception:
+                    lista = []
+            if email.strip().lower() not in lista:
+                lista.append(email.strip().lower())
+                arquivo.write_text(
+                    json.dumps(lista, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            st.success("Cadastro registrado. Obrigado!")
+        else:
+            st.error("Confira o e-mail e tente de novo.")
+
+
+@st.dialog("Detalhes da unidade")
+def popup_detalhes(unidade: dict, atualizado_em: str):
+    status = unidade.get("status_mpox", "SEM INFORMAÇÃO")
+    st.markdown(f"### {esc(unidade.get('unidade'))}")
+    st.html(f'<span class="badge {classe_badge(status)}">{esc(status)}</span>')
+    st.markdown(
+        f"**Endereço:** {esc(unidade.get('endereco'))}  \n"
+        f"**Bairro/distrito:** {esc(unidade.get('distrito'))}  \n"
+        f"**Região:** {esc(unidade.get('zona'))}  \n"
+        f"**Fila na unidade:** {esc(unidade.get('indice_fila'))}  \n"
+        f"**Última informação da unidade:** "
+        f"{esc(unidade.get('ultima_informacao'))}  \n"
+        f"**Consulta realizada em:** {atualizado_em}  \n"
+        f"**Fonte:** API De Olho na Fila, Prefeitura de São Paulo"
+    )
+    if unidade.get("endereco"):
+        st.link_button("Abrir no Google Maps", url_mapa(unidade))
+
+
+# ------------------------------------------------------------ componentes
+def cabecalho(atualizado: datetime | None, desatualizado: bool):
+    quando = (
+        atualizado.strftime("%d/%m/%Y às %H:%M") if atualizado else "—"
+    )
+    ponto = "ponto velho" if desatualizado else "ponto"
+    situacao = (
+        "Dados podem estar desatualizados" if desatualizado
+        else "Dados atualizados"
+    )
+    st.html(
+        f"""
+        <div class="cabecalho">
+          <h1>Monitor Mpox SP</h1>
+          <div class="sub">Monitoramento da disponibilidade da vacina
+          Mpox na rede municipal de saúde de São Paulo.</div>
+          <div class="atualizacao"><span class="{ponto}"></span>
+          {situacao} · Última atualização:
+          <strong>{quando}</strong></div>
         </div>
+        """
+    )
 
-        <div class="mp-footer-disclaimer">
-            Este monitor tem finalidade exclusivamente informativa.
-            Os dados são obtidos diretamente de uma API pública da
-            Prefeitura de São Paulo e podem apresentar atrasos ou
-            inconsistências. As classificações de disponibilidade
-            são interpretações provisórias dos códigos retornados
-            pela API e não representam confirmação de estoque,
-            agendamento ou garantia de vacinação.
-            Confirme diretamente com a unidade antes de se deslocar.
+
+def indicadores(unidades: list[dict]):
+    contagem = {s: 0 for s in STATUS}
+    for u in unidades:
+        contagem[u.get("status_mpox", "SEM INFORMAÇÃO")] = (
+            contagem.get(u.get("status_mpox", "SEM INFORMAÇÃO"), 0) + 1
+        )
+    cartoes = [
+        ("Total de unidades de referência", len(unidades), "TODOS", "#0B4F9C"),
+        ("Com vacina disponível", contagem["DISPONÍVEL"], "DISPONÍVEL", CORES["DISPONÍVEL"]),
+        ("Sem disponibilidade", contagem["INDISPONÍVEL"], "INDISPONÍVEL", CORES["INDISPONÍVEL"]),
+        ("Sem oferta da vacina", contagem["NÃO OFERTADA"], "NÃO OFERTADA", CORES["NÃO OFERTADA"]),
+        ("Não localizadas na consulta",
+         contagem["NÃO LOCALIZADA NA API"] + contagem["SEM INFORMAÇÃO"],
+         "NÃO LOCALIZADA NA API", CORES["SEM INFORMAÇÃO"]),
+    ]
+    colunas = st.columns(len(cartoes))
+    for coluna, (rotulo, numero, filtro, cor) in zip(colunas, cartoes):
+        with coluna:
+            st.html(
+                f'<div class="indicador"><div class="num" '
+                f'style="color:{cor}">{numero}</div>'
+                f'<div class="rotulo">{rotulo}</div></div>'
+            )
+            if st.button("Ver unidades", key=f"ind_{filtro}",
+                         use_container_width=True):
+                st.session_state["filtro_status"] = filtro
+                st.session_state["pagina"] = 1
+                st.rerun()
+
+
+def mapa(unidades: list[dict]):
+    marcadores = []
+    for u in unidades:
+        coord = coordenada(u)
+        if not coord:
+            continue
+        status = u.get("status_mpox", "SEM INFORMAÇÃO")
+        marcadores.append({
+            "lat": coord[0], "lon": coord[1],
+            "cor": CORES.get(status, "#65676B"),
+            "nome": u.get("unidade") or "",
+            "status": status,
+            "endereco": u.get("endereco") or "Endereço não informado",
+            "bairro": u.get("distrito") or "",
+        })
+    dados_js = json.dumps(marcadores, ensure_ascii=False)
+    (st.iframe if hasattr(st, "iframe") else components.html)(
+        f"""
+        <link rel="stylesheet"
+          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+        <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+        <div id="mapa" style="height:480px;border-radius:16px;
+             border:1px solid #D9DEE5;"></div>
+        <script>
+          const mapa = L.map('mapa').setView([-23.58,-46.64],11);
+          L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',
+            {{attribution:'© OpenStreetMap'}}).addTo(mapa);
+          const limites=[];
+          {dados_js}.forEach(p=>{{
+            const m=L.circleMarker([p.lat,p.lon],{{radius:10,color:'#fff',
+              weight:2,fillColor:p.cor,fillOpacity:.95}}).addTo(mapa);
+            m.bindPopup('<b>'+p.nome+'</b><br>'+p.status+'<br>'+
+              p.endereco+(p.bairro?'<br>'+p.bairro:''));
+            limites.push([p.lat,p.lon]);
+          }});
+          if(limites.length) mapa.fitBounds(limites,{{padding:[30,30]}});
+          const btn=L.control({{position:'topright'}});
+          btn.onAdd=function(){{
+            const d=L.DomUtil.create('button');
+            d.textContent='📍 Perto de mim';
+            d.style.cssText='background:#0B4F9C;color:#fff;border:none;'+
+              'border-radius:999px;padding:10px 16px;font-weight:700;'+
+              'cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)';
+            d.onclick=()=>mapa.locate({{setView:true,maxZoom:13}});
+            return d;
+          }};
+          btn.addTo(mapa);
+          mapa.on('locationfound',e=>{{
+            L.circleMarker(e.latlng,{{radius:8,color:'#fff',weight:2,
+              fillColor:'#0B4F9C',fillOpacity:1}}).addTo(mapa)
+              .bindPopup('Você está aqui').openPopup();
+          }});
+        </script>
+        """,
+        height=500,
+    )
+    st.caption(
+        "Verde: disponível · Vermelho: indisponível · Amarelo: sem oferta · "
+        "Cinza: sem informação ou não localizada. Toque num marcador "
+        "para ver a unidade."
+    )
+
+
+def cartao_unidade(unidade: dict, atualizado_em: str, indice: int):
+    status = unidade.get("status_mpox", "SEM INFORMAÇÃO")
+    st.html(
+        f"""
+        <div class="unidade">
+          <div class="nome">{esc(unidade.get('unidade'))}</div>
+          <span class="badge {classe_badge(status)}">{esc(status)}</span>
+          <div class="meta">
+            <strong>Endereço:</strong> {esc(unidade.get('endereco'))}<br>
+            <strong>Bairro/distrito:</strong> {esc(unidade.get('distrito'))}
+            · <strong>Região:</strong> {esc(unidade.get('zona'))}<br>
+            <strong>Última informação:</strong>
+            {esc(unidade.get('ultima_informacao'))}
+          </div>
         </div>
+        """
+    )
+    col1, col2 = st.columns(2)
+    with col1:
+        if st.button("Detalhes", key=f"det_{indice}",
+                     use_container_width=True):
+            popup_detalhes(unidade, atualizado_em)
+    with col2:
+        if unidade.get("endereco"):
+            st.link_button("Google Maps", url_mapa(unidade),
+                           use_container_width=True)
 
-    </div>
-    """
-)
+
+def exportar_csv(unidades: list[dict]) -> bytes:
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";")
+    escritor.writerow([
+        "Unidade", "Situação", "Endereço", "Bairro/distrito",
+        "Região", "Fila", "Última informação",
+    ])
+    for u in unidades:
+        escritor.writerow([
+            u.get("unidade") or "", u.get("status_mpox") or "",
+            u.get("endereco") or "", u.get("distrito") or "",
+            u.get("zona") or "", u.get("indice_fila") or "",
+            u.get("ultima_informacao") or "",
+        ])
+    return saida.getvalue().encode("utf-8-sig")
+
+
+# ------------------------------------------------------------ aplicação
+def main():
+    if "filtro_status" not in st.session_state:
+        st.session_state["filtro_status"] = "TODOS"
+    if "pagina" not in st.session_state:
+        st.session_state["pagina"] = 1
+
+    dados = obter_dados()
+    if not dados:
+        cabecalho(None, True)
+        st.error(
+            "Não foi possível consultar a disponibilidade agora. "
+            "Tente novamente em alguns minutos ou consulte o site oficial."
+        )
+        st.link_button("Site oficial De Olho na Fila", URL_OFICIAL)
+        if st.button("Tentar novamente", type="primary"):
+            obter_dados(forcar=True)
+            st.rerun()
+        return
+
+    unidades = dados.get("unidades", [])
+    try:
+        atualizado = datetime.fromisoformat(dados.get("fim_consulta"))
+        if atualizado.tzinfo is None:
+            atualizado = atualizado.replace(tzinfo=FUSO)
+    except Exception:
+        atualizado = None
+    idade_min = (
+        (datetime.now(FUSO) - atualizado).total_seconds() / 60
+        if atualizado else 9999
+    )
+    atualizado_txt = (
+        atualizado.strftime("%d/%m/%Y às %H:%M") if atualizado else "—"
+    )
+
+    cabecalho(atualizado, idade_min > 60)
+
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        if st.button("Atualizar dados", icon=":material/refresh:",
+                     type="primary", use_container_width=True):
+            obter_dados(forcar=True)
+            st.rerun()
+    with col2:
+        if st.button("Avise-me", icon=":material/notifications:",
+                     use_container_width=True):
+            popup_alerta()
+    with col3:
+        if st.button("Apoiar via Pix", icon=":material/favorite:",
+                     use_container_width=True):
+            popup_pix()
+    with col4:
+        st.link_button("Site oficial da Prefeitura", URL_OFICIAL,
+                       use_container_width=True)
+
+    aba_geral, aba_unidades, aba_sobre = st.tabs(
+        ["Visão geral", "Unidades", "Sobre o monitoramento"]
+    )
+
+    with aba_geral:
+        st.html('<div class="secao">Situação atual</div>')
+        indicadores(unidades)
+        st.html('<div class="secao">Mapa das unidades</div>')
+        filtro_mapa = st.selectbox(
+            "Filtrar mapa por situação",
+            ["TODOS"] + STATUS,
+            key="filtro_mapa",
+        )
+        mapa([
+            u for u in unidades
+            if filtro_mapa == "TODOS"
+            or u.get("status_mpox") == filtro_mapa
+        ])
+        disponiveis = [
+            u for u in unidades if u.get("status_mpox") == "DISPONÍVEL"
+        ]
+        st.html('<div class="secao">Unidades com vacina disponível</div>')
+        if disponiveis:
+            colunas = st.columns(2)
+            for i, u in enumerate(sorted(
+                    disponiveis, key=lambda x: normalizar(x.get("unidade")))):
+                with colunas[i % 2]:
+                    cartao_unidade(u, atualizado_txt, 1000 + i)
+        else:
+            st.info("Nenhuma unidade com disponibilidade informada nesta consulta.")
+
+    with aba_unidades:
+        busca = st.text_input(
+            "Pesquisar por unidade ou bairro",
+            placeholder="Ex.: Butantã, Penha, Santo Amaro...",
+            key="busca",
+        )
+        col_status, col_zona, col_ordem = st.columns(3)
+        with col_status:
+            filtro_status = st.selectbox(
+                "Situação", ["TODOS"] + STATUS, key="filtro_status",
+            )
+        zonas = sorted(
+            {str(u.get("zona") or "Região não informada") for u in unidades},
+            key=normalizar,
+        )
+        with col_zona:
+            filtro_zona = st.selectbox(
+                "Região", ["TODAS"] + zonas, key="filtro_zona",
+            )
+        with col_ordem:
+            ordem = st.selectbox(
+                "Ordenar por",
+                ["Nome (A–Z)", "Nome (Z–A)", "Disponíveis primeiro"],
+                key="ordem",
+            )
+
+        filtradas = []
+        for u in unidades:
+            if filtro_status != "TODOS" and u.get("status_mpox") != filtro_status:
+                continue
+            if filtro_zona != "TODAS" and str(u.get("zona")) != filtro_zona:
+                continue
+            texto = normalizar(
+                f"{u.get('unidade')} {u.get('distrito')} {u.get('endereco')}"
+            )
+            if busca.strip() and normalizar(busca) not in texto:
+                continue
+            filtradas.append(u)
+
+        if ordem == "Nome (Z–A)":
+            filtradas.sort(key=lambda u: normalizar(u.get("unidade")),
+                           reverse=True)
+        elif ordem == "Disponíveis primeiro":
+            filtradas.sort(key=lambda u: (
+                u.get("status_mpox") != "DISPONÍVEL",
+                normalizar(u.get("unidade")),
+            ))
+        else:
+            filtradas.sort(key=lambda u: normalizar(u.get("unidade")))
+
+        col_contador, col_limpar, col_csv = st.columns([2, 1, 1])
+        with col_contador:
+            st.markdown(
+                f"**{len(filtradas)} de {len(unidades)} unidades encontradas**"
+            )
+        with col_limpar:
+            if st.button("Limpar filtros", use_container_width=True):
+                st.session_state["busca"] = ""
+                st.session_state["filtro_status"] = "TODOS"
+                st.session_state["filtro_zona"] = "TODAS"
+                st.session_state["pagina"] = 1
+                st.rerun()
+        with col_csv:
+            st.download_button(
+                "Exportar CSV",
+                data=exportar_csv(filtradas),
+                file_name="monitor-mpox-unidades.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+
+        por_pagina = 10
+        total_paginas = max(1, -(-len(filtradas) // por_pagina))
+        pagina = min(st.session_state["pagina"], total_paginas)
+        inicio = (pagina - 1) * por_pagina
+        exibidas = filtradas[inicio:inicio + por_pagina]
+
+        if not exibidas:
+            st.info("Nenhuma unidade encontrada com esses critérios.")
+        colunas = st.columns(2)
+        for i, u in enumerate(exibidas):
+            with colunas[i % 2]:
+                cartao_unidade(u, atualizado_txt, inicio + i)
+
+        if total_paginas > 1:
+            col_ant, col_info, col_prox = st.columns([1, 2, 1])
+            with col_ant:
+                if st.button("← Anterior", disabled=pagina <= 1,
+                             use_container_width=True):
+                    st.session_state["pagina"] = pagina - 1
+                    st.rerun()
+            with col_info:
+                st.markdown(
+                    f"<div style='text-align:center'>Página {pagina} "
+                    f"de {total_paginas}</div>",
+                    unsafe_allow_html=True,
+                )
+            with col_prox:
+                if st.button("Próxima →", disabled=pagina >= total_paginas,
+                             use_container_width=True):
+                    st.session_state["pagina"] = pagina + 1
+                    st.rerun()
+
+    with aba_sobre:
+        st.markdown(
+            f"""
+            ### Sobre o monitoramento
+
+            **Objetivo.** Ajudar a população a encontrar unidades de
+            referência com vacina Mpox disponível na rede municipal de
+            saúde de São Paulo.
+
+            **Origem dos dados.** As informações vêm da API pública do
+            [De Olho na Fila]({URL_OFICIAL}), serviço da Prefeitura de
+            São Paulo. Nenhum dado é inventado ou simulado: quando uma
+            unidade não aparece na consulta, ela é mostrada como
+            "não localizada", diferente de "indisponível".
+
+            **Como funciona.** A plataforma consulta a API, identifica
+            as 21 unidades de referência para Mpox e classifica cada
+            uma pelo campo de disponibilidade do imunizante informado
+            pela própria unidade. A situação da fila não determina a
+            disponibilidade.
+
+            **Critérios de classificação.**
+            - **Disponível:** a unidade informou dose disponível.
+            - **Indisponível:** a unidade informou não ter dose.
+            - **Sem oferta:** a unidade não oferta o imunizante.
+            - **Sem informação / não localizada:** a consulta não
+            trouxe registro da unidade; isso não significa falta de dose.
+
+            **Limitações.** A disponibilidade pode mudar a qualquer
+            momento e depende da atualização feita por cada unidade no
+            sistema da Prefeitura. **Confirme com a unidade antes de
+            se deslocar.**
+
+            **Última atualização:** {atualizado_txt}.
+
+            **Fonte oficial:** [{URL_OFICIAL}]({URL_OFICIAL})
+            """
+        )
+
+    st.html(
+        f"""
+        <div class="rodape">
+          Monitor Mpox SP · Dados da Prefeitura de São Paulo
+          (De Olho na Fila) · Atualizado em {atualizado_txt}<br>
+          Compartilhe: <a href="{URL_SITE}">{URL_SITE}</a>
+        </div>
+        """
+    )
+
+
+main()
