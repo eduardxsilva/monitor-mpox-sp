@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 from datetime import datetime
@@ -16,6 +17,15 @@ import requests
 # ============================================================
 
 API_URL = "https://deolhonafila-api.smsprefeiturasp.com.br/api/dados"
+
+# Proxy Cloudflare Worker (testado em 23/12/2026: colo GRU, HTTP 200,
+# 504 registros em 123 ms). Streamlit Cloud/Render sofrem ConnectTimeout
+# direto na API; o Worker alcanca. Chave via variavel de ambiente/secret.
+PROXY_URL = os.environ.get(
+    "PROXY_URL",
+    "https://monitor-mpox-sp.eduarduhsilva2015.workers.dev/dados",
+)
+PROXY_KEY = os.environ.get("PROXY_KEY", "")
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -264,22 +274,35 @@ def extrair_mpox(unidade: dict) -> dict:
 # CONSULTA À API
 # ============================================================
 
+def _buscar(url: str, headers: dict):
+    with requests.Session() as session:
+        resposta = session.get(url, headers=headers, timeout=TIMEOUT)
+        resposta.raise_for_status()
+        return resposta.json()
+
+
 def consultar_api() -> list:
 
-    with requests.Session() as session:
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "MonitorMpoxSP/2.0",
+    }
 
-        resposta = session.get(
-            API_URL,
-            headers={
-                "Accept": "application/json",
-                "User-Agent": "MonitorMpoxSP/2.0",
-            },
-            timeout=TIMEOUT,
-        )
+    dados = None
+    if PROXY_URL:
+        try:
+            headers_proxy = dict(headers)
+            if PROXY_KEY:
+                headers_proxy["X-API-Key"] = PROXY_KEY
+            envelope = _buscar(PROXY_URL, headers_proxy)
+            dados = envelope.get("dados") if isinstance(envelope, dict) else None
+            if not isinstance(dados, list):
+                raise ValueError("Proxy retornou formato inesperado.")
+        except Exception:
+            dados = None  # cai para a consulta direta abaixo
 
-        resposta.raise_for_status()
-
-        dados = resposta.json()
+    if dados is None:
+        dados = _buscar(API_URL, headers)
 
     if not isinstance(dados, list):
         raise ValueError("A API não retornou uma lista.")
