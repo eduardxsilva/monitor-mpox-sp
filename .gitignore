@@ -1,0 +1,34 @@
+# Ambientes Python
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+
+# Segredos
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Dados locais
+data/*
+!data/monitor_mpox_public.json
+
+# Logs
+logs/
+*.log
+
+# Diagnósticos
+diagnostico_*.json
+diagnostico_*.py
+ex.json
+*.tmp
+
+# Arquivos temporários
+.DS_Store
+Thumbs.db
+
+# Scripts locais que não serão publicados
+run_scraper.ps1
+setup_scheduler.ps1
+test_api.py
