@@ -48,6 +48,7 @@ st.markdown(
        botoes em pilula e sombras suaves. */
     :root {
         --mp-primary: #0866FF;
+        --mp-primary-text: #0866FF;
         --mp-primary-dark: #0653CC;
         --mp-primary-soft: #E7F0FE;
         --mp-green: #0A7D42;
@@ -103,7 +104,7 @@ st.markdown(
         color: var(--mp-muted);
         font-size: 1.02rem;
         line-height: 1.6;
-        max-width: 850px;
+        max-width: 68ch;
         margin-bottom: 1.4rem;
     }
 
@@ -128,7 +129,7 @@ st.markdown(
     }
 
     .mp-section-label {
-        color: var(--mp-primary);
+        color: var(--mp-primary-text);
         font-size: .74rem;
         font-weight: 800;
         letter-spacing: .10em;
@@ -155,6 +156,7 @@ st.markdown(
     div[data-testid="stMetricValue"] div {
         color: var(--mp-text) !important;
         font-weight: 800;
+        font-variant-numeric: tabular-nums;
     }
 
     div[data-testid="stButton"] > button {
@@ -232,7 +234,7 @@ st.markdown(
     .mp-badge.neutral { background: var(--mp-gray-soft); color: var(--mp-gray); }
 
     .mp-unit-location {
-        color: var(--mp-primary);
+        color: var(--mp-primary-text);
         font-size: .84rem;
         font-weight: 700;
         margin-bottom: 15px;
@@ -318,6 +320,13 @@ st.markdown(
         line-height: 1.75;
     }
 
+    @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; animation: none !important; }
+        .mp-unit-card:hover, div[data-testid="stButton"] > button:hover {
+            transform: none;
+        }
+    }
+
     @media (max-width: 700px) {
         .block-container { padding: 1.3rem 1rem 2rem; }
         .mp-info-grid { grid-template-columns: 1fr; }
@@ -340,8 +349,9 @@ if _tema == "dark":
         """
         <style>
         :root {
-            --mp-primary: #2D88FF;
-            --mp-primary-dark: #5AA2FF;
+            --mp-primary: #0866FF;
+            --mp-primary-text: #5AA2FF;
+            --mp-primary-dark: #2D88FF;
             --mp-primary-soft: #1C2B45;
             --mp-green: #4CC38A;
             --mp-green-soft: #14301F;
