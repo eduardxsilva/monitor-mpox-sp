@@ -536,6 +536,7 @@ def main():
             "Pesquisar por unidade ou bairro",
             placeholder="Ex.: Butantã, Penha, Santo Amaro...",
             key="busca",
+            on_change=lambda: st.session_state.update(pagina=1),
         )
         col_status, col_zona, col_ordem = st.columns(3)
         with col_status:
@@ -587,12 +588,17 @@ def main():
                 f"**{len(filtradas)} de {len(unidades)} unidades encontradas**"
             )
         with col_limpar:
-            if st.button("Limpar filtros", use_container_width=True):
+            def limpar_filtros():
                 st.session_state["busca"] = ""
                 st.session_state["filtro_status"] = "TODOS"
                 st.session_state["filtro_zona"] = "TODAS"
                 st.session_state["pagina"] = 1
-                st.rerun()
+
+            st.button(
+                "Limpar filtros",
+                use_container_width=True,
+                on_click=limpar_filtros,
+            )
         with col_csv:
             st.download_button(
                 "Exportar CSV",
