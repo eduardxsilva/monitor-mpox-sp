@@ -68,6 +68,7 @@ st.markdown(
     }
 
     .stApp { background: var(--mp-background); }
+    header[data-testid="stHeader"] { background: transparent; }
 
     html, body, [class*="css"] {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
@@ -143,14 +144,16 @@ st.markdown(
         box-shadow: var(--mp-shadow);
     }
 
-    div[data-testid="stMetricLabel"] {
-        color: var(--mp-muted);
+    div[data-testid="stMetricLabel"],
+    div[data-testid="stMetricLabel"] p {
+        color: var(--mp-muted) !important;
         font-size: .84rem;
         font-weight: 600;
     }
 
-    div[data-testid="stMetricValue"] {
-        color: var(--mp-text);
+    div[data-testid="stMetricValue"],
+    div[data-testid="stMetricValue"] div {
+        color: var(--mp-text) !important;
         font-weight: 800;
     }
 
