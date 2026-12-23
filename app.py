@@ -234,11 +234,40 @@ st.markdown(
         border-radius: 16px;
     }
 
-    .mp-map-hint {
-        margin-top: 14px;
+    .mp-map-details { margin-top: 14px; }
+
+    .mp-map-details summary {
         color: var(--mp-green);
-        font-size: .86rem;
+        font-size: .88rem;
         font-weight: 800;
+        cursor: pointer;
+        padding: 10px 0;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+    }
+
+    .mp-map-details summary:focus-visible {
+        outline: 3px solid rgba(8,102,255,.55);
+        outline-offset: 2px;
+        border-radius: 8px;
+    }
+
+    .mp-map-frame {
+        width: 100%;
+        height: 300px;
+        border: 1px solid var(--mp-border);
+        border-radius: 12px;
+        margin-top: 8px;
+    }
+
+    .mp-map-open {
+        display: inline-block;
+        margin-top: 10px;
+        color: var(--mp-primary-text);
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 3px;
     }
 
     .mp-unit-name {
@@ -1269,8 +1298,21 @@ def exibir_unidade(unidade: dict) -> None:
     url_mapa = (
         "https://www.google.com/maps/search/?api=1&query=" + busca_mapa
     )
+    url_embed = (
+        "https://www.google.com/maps?q=" + busca_mapa + "&output=embed"
+    )
     dica_mapa = (
-        '<div class="mp-map-hint">📍 Toque para abrir no mapa</div>'
+        f"""
+        <details class="mp-map-details">
+            <summary>📍 Ver mapa da unidade</summary>
+            <iframe class="mp-map-frame" src="{url_embed}"
+                loading="lazy" allowfullscreen
+                referrerpolicy="no-referrer-when-downgrade"
+                title="Mapa de {nome}"></iframe>
+            <a class="mp-map-open" href="{url_mapa}" target="_blank"
+               rel="noopener noreferrer">Abrir no Google Maps e traçar rota</a>
+        </details>
+        """
         if disponivel else ""
     )
 
@@ -1324,13 +1366,6 @@ def exibir_unidade(unidade: dict) -> None:
         {dica_mapa}
     </div>
     """
-
-    if disponivel:
-        card = (
-            f'<a class="mp-card-link" href="{url_mapa}" '
-            f'target="_blank" rel="noopener noreferrer" '
-            f'aria-label="Abrir {nome} no mapa">{card}</a>'
-        )
 
     st.html(card)
 
