@@ -118,6 +118,15 @@ st.markdown(
 
     .mp-updated strong { color: var(--mp-text); font-weight: 700; }
 
+    .mp-subtitle a {
+        color: var(--mp-primary-text);
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+    }
+
+    .mp-subtitle a:hover { text-decoration-thickness: 2px; }
+
     .mp-notice {
         background: var(--mp-amber-soft);
         border: 1px solid #F0DFA8;
@@ -846,6 +855,11 @@ st.html(
     <div class="mp-subtitle">
         Acompanhe as informações de disponibilidade da vacina Mpox
         nas unidades de referência monitoradas na cidade de São Paulo.
+        Para conferir individualmente por local, consulte também o site
+        oficial da Prefeitura:
+        <a href="https://deolhonafila.prefeitura.sp.gov.br/"
+           target="_blank" rel="noopener noreferrer">
+            De Olho na Fila</a>.
     </div>
     """
 )
