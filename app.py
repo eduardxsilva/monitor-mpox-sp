@@ -361,7 +361,7 @@ def mapa(unidades: list[dict]):
         <div id="mapa" style="height:480px;border-radius:16px;
              border:1px solid #D9DEE5;"></div>
         <script>
-          const mapa = L.map('mapa').setView([-23.58,-46.64],11);
+          const mapa = L.map('mapa',{worldCopyJump:true,minZoom:10,maxZoom:18}).setView([-23.58,-46.64],11);
           L.tileLayer('https://tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png',
             {{attribution:'© OpenStreetMap'}}).addTo(mapa);
           const limites=[];
