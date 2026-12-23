@@ -298,11 +298,18 @@ def consultar_api() -> list:
             dados = envelope.get("dados") if isinstance(envelope, dict) else None
             if not isinstance(dados, list):
                 raise ValueError("Proxy retornou formato inesperado.")
-        except Exception:
-            dados = None  # cai para a consulta direta abaixo
-
-    if dados is None:
-        dados = _buscar(API_URL, headers)
+        except Exception as erro_proxy:
+            # Nao mascarar: se o proxy falhar, o erro dele e o diagnostico
+            # util (401 = chave, 502/504 = API). Consulta direta so como
+            # reserva, e se ela tambem falhar, mostrar os dois erros.
+            try:
+                dados = _buscar(API_URL, headers)
+            except Exception as erro_direto:
+                raise RuntimeError(
+                    f"Proxy Cloudflare falhou ({type(erro_proxy).__name__}: "
+                    f"{erro_proxy}); consulta direta tambem falhou "
+                    f"({type(erro_direto).__name__}: {erro_direto})"
+                ) from erro_direto
 
     if not isinstance(dados, list):
         raise ValueError("A API não retornou uma lista.")
