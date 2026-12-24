@@ -243,51 +243,6 @@ def popup_pix():
     st.caption("Confira o nome do recebedor no app do seu banco antes de confirmar.")
 
 
-@st.dialog("Avise-me quando tiver vacina")
-def popup_alerta():
-    st.write("Deixe seu e-mail para ser avisado quando uma unidade voltar a ter dose.")
-    email = st.text_input("Seu e-mail", placeholder="voce@email.com")
-    if st.button("Quero ser avisado", type="primary"):
-        email_limpo = email.strip().lower()
-        valido = (
-            len(email_limpo) <= 254
-            and re.fullmatch(
-                r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
-                r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+",
-                email_limpo,
-            )
-        )
-        if valido:
-            try:
-                resposta = requests.post(
-                    "https://monitor-mpox-sp.eduarduhsilva2015.workers.dev/alertas",
-                    json={"email": email_limpo},
-                    timeout=10,
-                )
-                if resposta.ok:
-                    st.success("Cadastro registrado. Você receberá no máximo um e-mail por dia por unidade disponível.")
-                    return
-            except Exception:
-                pass
-            DATA_DIR.mkdir(exist_ok=True)
-            arquivo = DATA_DIR / "alertas.json"
-            lista = []
-            if arquivo.exists():
-                try:
-                    lista = json.loads(arquivo.read_text(encoding="utf-8"))
-                except Exception:
-                    lista = []
-            if email_limpo not in lista and len(lista) < 10000:
-                lista.append(email_limpo)
-                arquivo.write_text(
-                    json.dumps(lista, ensure_ascii=False, indent=2),
-                    encoding="utf-8",
-                )
-            st.success("Cadastro registrado. Obrigado!")
-        else:
-            st.error("Confira o e-mail e tente de novo.")
-
-
 @st.dialog("Detalhes da unidade")
 def popup_detalhes(unidade: dict, atualizado_em: str):
     status = unidade.get("status_mpox", "SEM INFORMAÇÃO")
@@ -522,21 +477,17 @@ def main():
 
     cabecalho(atualizado, idade_min > 60)
 
-    col1, col2, col3, col4 = st.columns(4)
+    col1, col2, col3 = st.columns(3)
     with col1:
         if st.button("Atualizar dados", icon=":material/refresh:",
                      type="primary", use_container_width=True):
             obter_dados(forcar=True)
             st.rerun()
     with col2:
-        if st.button("Avise-me", icon=":material/notifications:",
-                     use_container_width=True):
-            popup_alerta()
-    with col3:
         if st.button("Apoiar via Pix", icon=":material/favorite:",
                      use_container_width=True):
             popup_pix()
-    with col4:
+    with col3:
         st.link_button("Site oficial da Prefeitura", URL_OFICIAL,
                        use_container_width=True)
 
