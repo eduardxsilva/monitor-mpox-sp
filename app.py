@@ -90,6 +90,7 @@ st.markdown(
       --sombra:0 1px 2px rgba(16,42,80,.06),0 4px 16px rgba(16,42,80,.05);
     }
     .stApp{background:var(--fundo)}
+    html{scroll-behavior:smooth}
     html,body,[class*="css"]{
       font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,
       Helvetica,Arial,sans-serif;color:var(--texto)}
@@ -340,11 +341,15 @@ def indicadores(unidades: list[dict]):
                 f'style="color:{cor}">{numero}</div>'
                 f'<div class="rotulo">{rotulo}</div></div>'
             )
-            if st.button("Ver unidades", key=f"ind_{filtro}",
-                         use_container_width=True):
-                st.session_state["filtro_status"] = filtro
-                st.session_state["pagina"] = 1
-                st.rerun()
+            if filtro == "DISPONÍVEL":
+                st.html(
+                    '<a href="#unidades-disponiveis" '
+                    'style="display:flex;align-items:center;'
+                    'justify-content:center;min-height:44px;'
+                    'border-radius:999px;background:#0A7D42;color:#fff;'
+                    'font-weight:700;text-decoration:none;margin-top:10px">'
+                    'Ver unidades disponíveis ↓</a>'
+                )
 
 
 def mapa(unidades: list[dict]):
@@ -543,7 +548,7 @@ def main():
         disponiveis = [
             u for u in unidades if u.get("status_mpox") == "DISPONÍVEL"
         ]
-        st.html('<div class="secao">Unidades com vacina disponível</div>')
+        st.html('<div class="secao" id="unidades-disponiveis">Unidades com vacina disponível</div>')
         if disponiveis:
             colunas = st.columns(2)
             for i, u in enumerate(sorted(
