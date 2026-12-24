@@ -12,6 +12,8 @@ import io
 import json
 import re
 import unicodedata
+
+import requests
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -256,6 +258,17 @@ def popup_alerta():
             )
         )
         if valido:
+            try:
+                resposta = requests.post(
+                    "https://monitor-mpox-sp.eduarduhsilva2015.workers.dev/alertas",
+                    json={"email": email_limpo},
+                    timeout=10,
+                )
+                if resposta.ok:
+                    st.success("Cadastro registrado. Você receberá no máximo um e-mail por dia por unidade disponível.")
+                    return
+            except Exception:
+                pass
             DATA_DIR.mkdir(exist_ok=True)
             arquivo = DATA_DIR / "alertas.json"
             lista = []

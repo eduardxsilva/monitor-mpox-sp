@@ -171,12 +171,112 @@ async function dados(request, env, ctx) {
   }
 }
 
+
+// ---------------------------------------------------------- alertas e-mail
+// Cadastro: POST /alertas {"email": "..."} grava no KV (alertas:emails).
+// Cron (scheduled): confere a API; para cada unidade DISPONIVEL, envia
+// no maximo UM e-mail por dia por pessoa por unidade. O registro
+// enviado:{data}:{email}:{unidade} no KV (TTL 2 dias) e a trava
+// anti-duplicidade. Envio via Resend, chave no secret RESEND_API_KEY
+// e remetente em env.EMAIL_REMETENTE. Sem a chave, nada e enviado.
+
+const EMAIL_RE = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+async function cadastrarAlerta(request, env) {
+  let corpo;
+  try { corpo = await request.json(); } catch {
+    return json({ erro: "JSON inválido." }, 400);
+  }
+  const email = String(corpo.email || "").trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_RE.test(email)) {
+    return json({ erro: "E-mail inválido." }, 400);
+  }
+  if (!env.DADOS_KV) return json({ erro: "KV não configurado." }, 503);
+  const lista = (await env.DADOS_KV.get("alertas:emails", "json")) || [];
+  if (!lista.includes(email)) {
+    if (lista.length >= 10000) return json({ erro: "Limite de cadastros." }, 429);
+    lista.push(email);
+    await env.DADOS_KV.put("alertas:emails", JSON.stringify(lista));
+  }
+  return json({ ok: true, mensagem: "Cadastro registrado." });
+}
+
+function unidadesDisponiveis(registros) {
+  const achadas = [];
+  for (const item of registros) {
+    let vacinas = item.vacinas || {};
+    if (typeof vacinas === "string") {
+      try { vacinas = JSON.parse(vacinas); } catch { vacinas = {}; }
+    }
+    const lista = Array.isArray(vacinas) ? vacinas : Object.values(vacinas);
+    for (const v of lista) {
+      if (!v || typeof v !== "object") continue;
+      const nome = String(v.vacina || v.nome || "");
+      const codigo = v.disponibilidade;
+      if (/mpox/i.test(nome) && Number(codigo) === 1) {
+        achadas.push(String(item.unidade || item.nome || "Unidade"));
+      }
+    }
+  }
+  return [...new Set(achadas)];
+}
+
+async function enviarEmail(env, para, unidade, data) {
+  const resposta = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.RESEND_API_KEY}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: env.EMAIL_REMETENTE || "Monitor Mpox SP <onboarding@resend.dev>",
+      to: [para],
+      subject: `Vacina Mpox disponível: ${unidade}`,
+      text:
+        `Olá!\n\nA unidade ${unidade} informou disponibilidade da ` +
+        `vacina contra mpox em ${data}.\n\nConfirme com a unidade ` +
+        `antes de se deslocar, pois a disponibilidade pode mudar.\n\n` +
+        `Monitor Mpox SP\nhttps://monitor-mpox-sp.streamlit.app/`,
+    }),
+  });
+  return resposta.ok;
+}
+
+async function verificarAlertas(env) {
+  if (!env.DADOS_KV || !env.RESEND_API_KEY) return;
+  const emails = (await env.DADOS_KV.get("alertas:emails", "json")) || [];
+  if (!emails.length) return;
+  let registros;
+  try {
+    const { resposta, texto } = await buscarApi(15000);
+    if (resposta.status !== 200) return;
+    registros = JSON.parse(texto);
+  } catch { return; }
+  if (!Array.isArray(registros)) return;
+
+  const hoje = new Date().toLocaleDateString("en-CA", {
+    timeZone: "America/Sao_Paulo",
+  });
+  for (const unidade of unidadesDisponiveis(registros)) {
+    for (const email of emails) {
+      const chave = `enviado:${hoje}:${email}:${unidade}`;
+      if (await env.DADOS_KV.get(chave)) continue; // ja avisado hoje
+      if (await enviarEmail(env, email, unidade, hoje)) {
+        await env.DADOS_KV.put(chave, "1", { expirationTtl: 172800 });
+      }
+    }
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/alertas" && request.method === "POST") {
+      return cadastrarAlerta(request, env);
+    }
     if (request.method !== "GET") {
-      return json({ erro: "Método não permitido. Use GET." }, 405);
+      return json({ erro: "Método não permitido." }, 405);
     }
 
     switch (url.pathname) {
@@ -191,7 +291,10 @@ export default {
       case "/dados":
         return dados(request, env, ctx);
       default:
-        return json({ erro: "Rota não encontrada.", rotas: ["/health", "/diagnostico", "/dados"] }, 404);
+        return json({ erro: "Rota não encontrada.", rotas: ["/health", "/diagnostico", "/dados", "/alertas"] }, 404);
     }
+  },
+  async scheduled(evento, env, ctx) {
+    ctx.waitUntil(verificarAlertas(env));
   },
 };
